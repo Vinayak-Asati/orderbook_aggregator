@@ -89,6 +89,45 @@ using OrderBook = pair<
 >;
 
 // -----------------------------
+// Coinbase Client
+// -----------------------------
+
+class CoinbaseClient {
+private:
+    string url = "https://api.exchange.coinbase.com/products/BTC-USD/book?level=2";
+    RateLimiter limiter;
+
+public:
+    CoinbaseClient() : limiter(2) {}
+
+    future<OrderBook> fetch_async() {
+        return limiter.schedule([this]() {
+
+            string response = http_get(url);
+            auto data = json::parse(response);
+
+            vector<pair<double,double>> bids, asks;
+
+            for (auto& b : data["bids"]) {
+                bids.emplace_back(
+                    stod(b[0].get<string>()),
+                    stod(b[1].get<string>())
+                );
+            }
+
+            for (auto& a : data["asks"]) {
+                asks.emplace_back(
+                    stod(a[0].get<string>()),
+                    stod(a[1].get<string>())
+                );
+            }
+
+            return OrderBook{bids, asks};
+        });
+    }
+};
+
+// -----------------------------
 // Gemini Client
 // -----------------------------
 
@@ -212,8 +251,7 @@ string format_money(double value) {
 
 int main(int argc, char* argv[]) {
 
-    // default value
-    double qty = 10.0;
+    double qty = 10.0;     // default value
 
     for (int i = 1; i < argc; ++i) {
         if (string(argv[i]) == "--qty" && i + 1 < argc) {
@@ -222,13 +260,16 @@ int main(int argc, char* argv[]) {
     }
 
     try {
+        CoinbaseClient coinbase;
         GeminiClient gemini;
 
-        auto f1 = gemini.fetch_async();
+        auto f1 = coinbase.fetch_async();
+        auto f2 = gemini.fetch_async();
 
         OrderBook book1 = f1.get();
+        OrderBook book2 = f2.get();
 
-        OrderBook combined = aggregate({book1});
+        OrderBook combined = aggregate({book1, book2});
 
         double buy_price = calculate_buy(combined.second, qty);
         double sell_price = calculate_sell(combined.first, qty);
